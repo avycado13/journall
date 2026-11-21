@@ -137,6 +137,57 @@ impl Journal {
 }
 
 impl Entry {
+    /// Build an entry from the editor's Markdown body and validate its fields.
+    pub fn from_markdown(
+        date: &str,
+        title: &str,
+        body: &str,
+        time_spent: &str,
+    ) -> Result<Self, String> {
+        let date = date
+            .parse::<Date>()
+            .map_err(|_| "Enter a valid date (YYYY-MM-DD)".to_string())?;
+        if title.is_empty() || title.contains(['\n', '\r']) {
+            return Err("Enter a single-line title".to_string());
+        }
+        let time_spent = if time_spent.is_empty() {
+            Span::new()
+        } else {
+            time_spent
+                .parse::<Span>()
+                .map_err(|_| "Enter a valid duration (e.g. 2h 30m)".to_string())?
+        };
+        let tree = markdown::to_mdast(body, &ParseOptions::default())
+            .map_err(|error| error.to_string())?;
+        let content = tree.children().map_or(&[][..], Vec::as_slice).to_vec();
+        if content
+            .iter()
+            .any(|node| matches!(node, Node::Heading(heading) if heading.depth == 1))
+        {
+            return Err(
+                "Use ## or lower headings inside an entry; # starts a new entry".to_string(),
+            );
+        }
+        // A time-spent label in the body would override the separate field on reload.
+        if extract_time_spent(&content)
+            .map_err(|error| error.to_string())?
+            .fieldwise()
+            != Span::new().fieldwise()
+        {
+            return Err(
+                "Put time spent in the Time spent field, not in the entry body".to_string(),
+            );
+        }
+        let images = extract_images(&content).map_err(|error| error.to_string())?;
+        Ok(Self {
+            date,
+            title: title.to_string(),
+            content,
+            images,
+            time_spent,
+        })
+    }
+
     pub fn add_image(&mut self, image: Image) {
         self.images.push(image);
     }
@@ -290,6 +341,37 @@ fn extract_time_spent(nodes: &[Node]) -> Result<Span, Box<dyn std::error::Error>
 mod tests {
     use super::*;
     use jiff::civil::date;
+
+    #[test]
+    fn creates_entry_from_editor_fields() {
+        let entry = Entry::from_markdown(
+            "2026-06-08",
+            "A day",
+            "Some **notes**.\n\n![photo](./photo.png)",
+            "2h 30m",
+        )
+        .unwrap();
+        assert_eq!(entry.date, date(2026, 6, 8));
+        assert_eq!(entry.title, "A day");
+        assert_eq!(entry.images[0].url, "./photo.png");
+        assert_eq!(
+            entry.time_spent.fieldwise(),
+            "2h 30m".parse::<Span>().unwrap().fieldwise()
+        );
+        assert!(
+            nodes_to_markdown(&entry.entry_to_nodes().unwrap())
+                .unwrap()
+                .contains("**notes**")
+        );
+    }
+
+    #[test]
+    fn editor_rejects_invalid_fields_and_entry_headings() {
+        assert!(Entry::from_markdown("bad", "Title", "Body", "").is_err());
+        assert!(Entry::from_markdown("2026-06-08", "", "Body", "").is_err());
+        assert!(Entry::from_markdown("2026-06-08", "Title", "Body", "bad").is_err());
+        assert!(Entry::from_markdown("2026-06-08", "Title", "# Another entry", "").is_err());
+    }
 
     #[test]
     fn parses_time_spent_from_each_entry_body() {
