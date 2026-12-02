@@ -6,8 +6,9 @@ edition = "2024"
 [dependencies]
 eframe = "0.37.0"
 egui_commonmark = "0.26.0"
+egui_extras = {version = "0.37.0", features = ["datepicker"]}
 gray_matter = "0.3.2"
-jiff = {version = "1.0.0", features = ["serde"] }
+jiff = {version = "0.2.46", features = ["serde"] }
 markdown = "1.0.0"
 mdast_util_to_markdown = "0.0.2"
 serde = "1.0.229"

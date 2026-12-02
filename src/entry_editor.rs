@@ -1,11 +1,12 @@
 use eframe::egui;
-use jiff::ZonedDateTime;
+use egui_extras::DatePickerButton;
+use jiff::{Zoned, civil::Date};
 
 use crate::journal::Entry;
 
 /// Persistent form state for composing a journal entry.
 pub struct EntryEditor {
-    date: String,
+    date: Date,
     title: String,
     body: String,
     time_spent: String,
@@ -15,7 +16,7 @@ pub struct EntryEditor {
 impl Default for EntryEditor {
     fn default() -> Self {
         Self {
-            date: ZonedDateTime::now().date().to_string(),
+            date: Zoned::now().date(),
             title: String::new(),
             body: String::new(),
             time_spent: String::new(),
@@ -29,7 +30,7 @@ impl EntryEditor {
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Entry> {
         ui.heading("Write an entry");
         ui.label("Date (YYYY-MM-DD)");
-        ui.text_edit_singleline(&mut self.date);
+        ui.add(DatePickerButton::new(&mut self.date));
         ui.label("Title");
         ui.add(egui::TextEdit::singleline(&mut self.title).desired_width(f32::INFINITY));
         ui.label("Entry (Markdown)");
@@ -47,7 +48,7 @@ impl EntryEditor {
 
         if ui.button("Add entry").clicked() {
             match Entry::from_markdown(
-                self.date.trim(),
+                &self.date.to_string(),
                 self.title.trim(),
                 &self.body,
                 self.time_spent.trim(),

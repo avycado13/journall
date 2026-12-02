@@ -1,6 +1,6 @@
 use gray_matter::Matter;
 use gray_matter::engine::YAML;
-use jiff::ZonedDateTime;
+use jiff::Zoned;
 use jiff::{Span, civil::Date};
 use markdown::mdast::{Node, Root};
 use markdown::{Constructs, ParseOptions};
@@ -89,7 +89,7 @@ impl Journal {
                     }
                     header = Some(parse_entry_header(
                         &extract_text(node),
-                        ZonedDateTime::now().date(),
+                        Zoned::now().date(),
                     )?);
                 } else if header.is_some() {
                     body.push(node.clone());
