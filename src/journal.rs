@@ -48,6 +48,12 @@ impl Journal {
         Self::parse(&file_content)
     }
 
+    pub fn save_file<P: AsRef<Path>>(&self, path: P) -> Result<(), Box<dyn std::error::Error>> {
+        let markdown = self.journal_to_markdown()?;
+        fs::write(path, markdown)?;
+        Ok(())
+    }
+
     pub fn parse(file_content: &str) -> Result<Self, Box<dyn std::error::Error>> {
         // Frontmatter parsing
         let matter = Matter::<YAML>::new();

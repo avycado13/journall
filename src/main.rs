@@ -3,14 +3,15 @@ use std::path::PathBuf;
 use eframe::egui;
 use journall::entry_editor::EntryEditor;
 use journall::entry_list::EntryList;
-use journall::journal::Entry;
+use journall::journal::Journal;
 
 pub struct JournallApp {
     editor: EntryEditor,
-    entries: Vec<Entry>,
+    journal: Option<Journal>,
     entry_list: EntryList,
-    initialized: bool,
-    project_path: PathBuf,
+    project_path: Option<PathBuf>,
+    open_error: Option<String>,
+    save_error: Option<String>,
 }
 
 impl JournallApp {
@@ -18,9 +19,10 @@ impl JournallApp {
         Self {
             editor: EntryEditor::default(),
             entry_list: EntryList::default(),
-            entries: Vec::new(),
-            project_path: PathBuf::new(),
-            initialized: false,
+            journal: None,
+            project_path: None,
+            open_error: None,
+            save_error: None,
         }
     }
 }
@@ -32,18 +34,49 @@ impl eframe::App for JournallApp {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.heading("Journall");
                 ui.separator();
-                if let Some(entry) = self.editor.show(ui) {
-                    self.entries.push(entry);
+                if self.journal.is_none() {
+                    ui.heading("Open a journal to get started");
+                    if ui.button("Open journal…").clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Markdown", &["md", "markdown"])
+                            .pick_file()
+                        {
+                            match Journal::parse_file(&path) {
+                                Ok(journal) => {
+                                    self.journal = Some(journal);
+                                    self.project_path = Some(path);
+                                    self.open_error = None;
+                                }
+                                Err(error) => self.open_error = Some(error.to_string()),
+                            }
+                        }
+                    }
+                    if let Some(error) = &self.open_error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                    return;
+                }
+
+                let journal = self.journal.as_mut().expect("checked above");
+                ui.label(&journal.title);
+                if let Some(path) = &self.project_path {
+                    ui.label(path.display().to_string());
+                    if ui.button("Save").clicked() {
+                        self.save_error =
+                            journal.save_file(path).err().map(|error| error.to_string());
+                    }
+                }
+                if let Some(error) = &self.save_error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
                 }
                 ui.separator();
-                self.entry_list.show(ui, &self.entries);
+                if let Some(entry) = self.editor.show(ui) {
+                    journal.add_entry(entry);
+                }
+                ui.separator();
+                self.entry_list.show(ui, &journal.entries);
             });
         });
-    }
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if !self.initialized {
-            self.initialized = true;
-        }
     }
 }
 
