@@ -1,6 +1,5 @@
 use gray_matter::Matter;
 use gray_matter::engine::YAML;
-use jiff::Zoned;
 use jiff::{Span, civil::Date};
 use markdown::mdast::{Node, Root};
 use markdown::{Constructs, ParseOptions};
@@ -78,6 +77,7 @@ impl Journal {
         let tree = markdown::to_mdast(file_content, options).map_err(|err| err.to_string())?;
 
         let mut header = None;
+        let mut previous_date = journal.created_at;
         let mut body = Vec::new();
         if let Some(children) = tree.children() {
             for node in children {
@@ -93,10 +93,9 @@ impl Journal {
                             time_spent,
                         });
                     }
-                    header = Some(parse_entry_header(
-                        &extract_text(node),
-                        Zoned::now().date(),
-                    )?);
+                    let parsed = parse_entry_header(&extract_text(node), previous_date)?;
+                    previous_date = parsed.0;
+                    header = Some(parsed);
                 } else if header.is_some() {
                     body.push(node.clone());
                 }
@@ -159,9 +158,8 @@ impl Entry {
         let time_spent = if time_spent.is_empty() {
             Span::new()
         } else {
-            time_spent
-                .parse::<Span>()
-                .map_err(|_| "Enter a valid duration (e.g. 2h 30m)".to_string())?
+            parse_time_spent(time_spent)
+                .map_err(|_| "Enter a valid duration (e.g. 2h 30m or 1.5 hours)".to_string())?
         };
         let tree = markdown::to_mdast(body, &ParseOptions::default())
             .map_err(|error| error.to_string())?;
@@ -264,14 +262,46 @@ pub fn nodes_to_markdown(nodes: &[Node]) -> Result<String, Box<dyn std::error::E
 }
 fn parse_entry_header(
     header: &str,
-    fallback: Date,
+    previous_date: Date,
 ) -> Result<(Date, String), Box<dyn std::error::Error>> {
     if let Some((date_part, title_part)) = header.split_once(" - ") {
         let date = date_part.trim().parse::<Date>()?;
-        Ok((date, title_part.trim().to_string()))
-    } else {
-        Ok((fallback, header.trim().to_string()))
+        return Ok((date, title_part.trim().to_string()));
     }
+
+    if let Some((month_day, title)) = header.split_once(':') {
+        let mut parts = month_day.split_whitespace();
+        if let (Some(month), Some(day), None) = (parts.next(), parts.next(), parts.next()) {
+            let month = match month.to_ascii_lowercase().as_str() {
+                "jan" => 1,
+                "feb" => 2,
+                "mar" => 3,
+                "apr" => 4,
+                "may" => 5,
+                "jun" => 6,
+                "jul" => 7,
+                "aug" => 8,
+                "sep" => 9,
+                "oct" => 10,
+                "nov" => 11,
+                "dec" => 12,
+                _ => return Err(format!("Unknown month in entry heading: {header}").into()),
+            };
+            let day = day.parse::<i8>()?;
+            let year = if previous_date.month() == 12 && month == 1 {
+                previous_date
+                    .year()
+                    .checked_add(1)
+                    .ok_or("Year out of range")?
+            } else {
+                previous_date.year()
+            };
+            let date = Date::new(year, month, day)?;
+            return Ok((date, title.trim().to_string()));
+        }
+    }
+
+    Err(format!("Unrecognized entry heading: {header}").into())
 }
 
 fn format_entry_header(date: &Date, title: &str) -> String {
@@ -309,6 +339,13 @@ fn extract_images(nodes: &[Node]) -> Result<Vec<Image>, Box<dyn std::error::Erro
     Ok(images)
 }
 
+fn parse_time_spent(value: &str) -> Result<Span, String> {
+    value
+        .to_ascii_lowercase()
+        .parse::<Span>()
+        .map_err(|error| error.to_string())
+}
+
 fn extract_time_spent(nodes: &[Node]) -> Result<Span, Box<dyn std::error::Error>> {
     for node in nodes {
         let Node::Paragraph(paragraph) = node else {
@@ -337,7 +374,7 @@ fn extract_time_spent(nodes: &[Node]) -> Result<Span, Box<dyn std::error::Error>
                 .collect::<String>();
             let value = format!("{}{}", suffix.trim_start_matches(':'), after_bold);
             let value = value.trim().trim_start_matches(':').trim();
-            return Ok(value.parse::<Span>()?);
+            return Ok(parse_time_spent(&value)?);
         }
     }
     Ok(Span::new())
@@ -347,6 +384,35 @@ fn extract_time_spent(nodes: &[Node]) -> Result<Span, Box<dyn std::error::Error>
 mod tests {
     use super::*;
     use jiff::civil::date;
+
+    #[test]
+    fn parses_decimal_hours_in_journal_and_editor() {
+        let input = "---\ntitle: Journal\ngithub_repo: example/repo\ndescription: Notes\ncreated_at: 2026-06-01\n---\n\n# Oct 5: Work\n\n**Total Time Spent: 1.5 Hour**\n";
+        let journal = Journal::parse(input).unwrap();
+        assert_eq!(
+            journal.entries[0].time_spent.fieldwise(),
+            "1h 30m".parse::<Span>().unwrap().fieldwise()
+        );
+        assert_eq!(
+            parse_time_spent("3 Hours").unwrap().fieldwise(),
+            "3h".parse::<Span>().unwrap().fieldwise()
+        );
+        let entry = Entry::from_markdown("2026-06-01", "Work", "Notes", "0.5 hours").unwrap();
+        assert_eq!(
+            entry.time_spent.fieldwise(),
+            "30m".parse::<Span>().unwrap().fieldwise()
+        );
+        assert_eq!(
+            parse_time_spent("2h 30m").unwrap().fieldwise(),
+            "2h 30m".parse::<Span>().unwrap().fieldwise()
+        );
+    }
+
+    #[test]
+    fn parses_quoted_frontmatter() {
+        let input = "---\ntitle: \"avyduino\"\ngithub_repo: \"avycado13/avyduino\"\ndescription: \"an arduino but my way\"\ncreated_at: \"2026-10-04\"\n---\n\n# Oct 5: Started Project and Made Schematic\n";
+        assert!(Journal::parse(input).is_ok());
+    }
 
     #[test]
     fn creates_entry_from_editor_fields() {
@@ -558,11 +624,35 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_entry_header_fallback() {
-        let fallback = date(2026, 6, 1);
-        let result = parse_entry_header("worked on project", fallback).unwrap();
+    fn test_parse_entry_header_legacy_date() {
+        let previous = date(2026, 10, 4);
+        let result = parse_entry_header("Oct 5: worked on project", previous).unwrap();
+        assert_eq!(result, (date(2026, 10, 5), "worked on project".to_string()));
+    }
 
-        assert_eq!(result, (fallback, "worked on project".to_string()));
+    #[test]
+    fn legacy_headings_round_trip_with_correct_dates() {
+        let input = "---\ntitle: avyduino\ngithub_repo: avycado13/avyduino\ndescription: Notes\ncreated_at: 2026-10-04\n---\n\n# Oct 5: Started Project\n\n**Total Time Spent: 3 Hours**\n\n# Oct 13: Redid Layout\n\n**Total Time Spent: 1.5 Hour**\n";
+        let journal = Journal::parse(input).unwrap();
+        assert_eq!(journal.entries[0].date, date(2026, 10, 5));
+        assert_eq!(journal.entries[1].date, date(2026, 10, 13));
+        let reparsed = Journal::parse(&journal.journal_to_markdown().unwrap()).unwrap();
+        assert_eq!(reparsed.entries[0].date, journal.entries[0].date);
+        assert_eq!(reparsed.entries[1].date, journal.entries[1].date);
+    }
+
+    #[test]
+    fn legacy_dates_roll_over_at_new_year() {
+        let input = "---\ntitle: Journal\ngithub_repo: example/repo\ndescription: Notes\ncreated_at: 2026-12-30\n---\n\n# Dec 31: Last day\n\n# Jan 1: New year\n";
+        let journal = Journal::parse(input).unwrap();
+        assert_eq!(journal.entries[0].date, date(2026, 12, 31));
+        assert_eq!(journal.entries[1].date, date(2027, 1, 1));
+    }
+
+    #[test]
+    fn unknown_entry_heading_fails_instead_of_using_today() {
+        let input = "---\ntitle: Journal\ngithub_repo: example/repo\ndescription: Notes\ncreated_at: 2026-10-04\n---\n\n# worked on project\n";
+        assert!(Journal::parse(input).is_err());
     }
 
     #[test]

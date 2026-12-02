@@ -37,17 +37,22 @@ impl eframe::App for JournallApp {
                 if self.journal.is_none() {
                     ui.heading("Open a journal to get started");
                     if ui.button("Open journal…").clicked() {
+                        self.open_error = None;
                         if let Some(path) = rfd::FileDialog::new()
                             .add_filter("Markdown", &["md", "markdown"])
                             .pick_file()
                         {
                             match Journal::parse_file(&path) {
                                 Ok(journal) => {
+                                    self.entry_list.set_entries(&journal.entries);
                                     self.journal = Some(journal);
                                     self.project_path = Some(path);
                                     self.open_error = None;
                                 }
-                                Err(error) => self.open_error = Some(error.to_string()),
+                                Err(error) => {
+                                    self.open_error =
+                                        Some(format!("Failed to open {}: {error}", path.display()));
+                                }
                             }
                         }
                     }
@@ -71,6 +76,7 @@ impl eframe::App for JournallApp {
                 }
                 ui.separator();
                 if let Some(entry) = self.editor.show(ui) {
+                    self.entry_list.push_entry(&entry);
                     journal.add_entry(entry);
                 }
                 ui.separator();
